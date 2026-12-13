@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<title>ক্যামেরা HD</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#000;--fg:#fff;--yellow:#ffd60a;--dim:rgba(255,255,255,.18);box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font-family:-apple-system,system-ui,"Noto Sans Bengali",sans-serif;overflow:hidden}
+#app{height:100%;display:flex;flex-direction:column}
+.top{display:flex;justify-content:space-between;align-items:center;padding:10px 18px;height:44px}
+.pill{background:var(--dim);border:0;color:var(--fg);border-radius:20px;min-width:38px;height:34px;font-size:14px;padding:0 12px}
+.pill.on{background:var(--yellow);color:#000}
+.view{flex:1;position:relative;border-radius:14px;overflow:hidden;background:#111;margin:0 4px}
+video{width:100%;height:100%;object-fit:cover}
+#msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px;color:#bbb;font-size:15px;line-height:1.5}
+#count{position:absolute;inset:0;display:none;align-items:center;justify-content:center;font-size:120px;font-weight:200;text-shadow:0 2px 16px rgba(0,0,0,.5)}
+#flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none}
+.zoom{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);display:flex;gap:8px;background:rgba(0,0,0,.35);border-radius:30px;padding:5px}
+.zoom button{width:36px;height:36px;border-radius:50%;border:0;background:transparent;color:var(--fg);font-size:13px;font-weight:600}
+.zoom button.on{background:rgba(0,0,0,.6);color:var(--yellow)}
+.bottom{height:130px;display:flex;align-items:center;justify-content:space-around;padding:0 20px}
+.styles{display:flex;gap:8px;justify-content:center;padding:10px 12px 0;overflow-x:auto}
+.styles button{border:0;background:var(--dim);color:var(--fg);border-radius:16px;padding:6px 12px;font-size:13px;white-space:nowrap}
+.styles button.on{background:var(--yellow);color:#000;font-weight:600}
+#thumb{width:52px;height:52px;border-radius:10px;border:2px solid #444;background:#222 center/cover;padding:0}
+#shutter{width:76px;height:76px;border-radius:50%;border:4px solid #fff;background:transparent;padding:0;position:relative}
+#shutter::after{content:"";position:absolute;inset:4px;border-radius:50%;background:#fff;transition:transform .08s}
+#shutter:active::after{transform:scale(.88)}
+#flip{width:52px;height:52px;border-radius:50%;border:0;background:var(--dim);color:var(--fg);font-size:22px}
+#gallery{position:fixed;inset:0;background:#000;display:none;flex-direction:column;z-index:5;padding-top:env(safe-area-inset-top,0px)}
+#gallery.open{display:flex}
+#gallery header{display:flex;justify-content:space-between;padding:12px 18px}
+#gallery header button{background:none;border:0;color:var(--yellow);font-size:17px}
+#grid{flex:1;overflow:auto;display:grid;grid-template-columns:repeat(3,1fr);gap:2px;align-content:start}
+#grid img{width:100%;aspect-ratio:1;object-fit:cover}
+#big{display:none;position:absolute;inset:50px 0 0;background:#000;flex-direction:column;align-items:center;justify-content:center;gap:14px}
+#big img{max-width:100%;max-height:75%}
+#big a{background:var(--yellow);color:#000;padding:10px 22px;border-radius:22px;text-decoration:none;font-weight:600}
+.empty{grid-column:1/-1;text-align:center;color:#888;padding:60px 20px}
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="top">
+    <button class="pill" id="flashBtn">ফ্ল্যাশ বন্ধ</button>
+    <button class="pill" id="timerBtn">টাইমার বন্ধ</button>
+  </div>
+  <div class="view">
+    <video id="v" autoplay playsinline muted></video>
+    <div id="msg">ক্যামেরা চালু করা হচ্ছে…</div>
+    <div id="count"></div>
+    <div id="flash"></div>
+    <div class="zoom"><button data-z="1" class="on">1×</button><button data-z="2">2×</button><button data-z="3">3×</button></div>
+  </div>
+  <div class="styles" id="styles"><button data-s="standard">স্ট্যান্ডার্ড</button><button data-s="vivid" class="on">ভিভিড</button><button data-s="warm">ভিভিড ওয়ার্ম</button><button data-s="cool">ভিভিড কুল</button></div>
+  <div class="bottom">
+    <button id="thumb" aria-label="গ্যালারি"></button>
+    <button id="shutter" aria-label="ছবি তুলুন"></button>
+    <button id="flip" aria-label="ক্যামেরা বদলান">⟲</button>
+  </div>
+</div>
+
+<div id="gallery">
+  <header><button id="closeG">ক্যামেরা</button><span id="gcount"></span></header>
+  <div id="grid"></div>
+  <div id="big"><img id="bigImg" alt=""><a id="dl" download="photo.jpg" href="#">সেভ করুন</a><button id="closeBig" style="background:none;border:0;color:#fff;font-size:16px">বন্ধ করুন</button></div>
+</div>
+<canvas id="c" hidden></canvas>
+
+<script>
+const $=id=>document.getElementById(id);
+const v=$('v'),msg=$('msg');
+let stream=null,facing='environment',zoom=1,timer=0,flashOn=false,photos=[],style='vivid';
+const STYLES={
+  standard:{f:'none'},
+  vivid:{f:'saturate(1.45) contrast(1.12) brightness(1.03)'},
+  warm:{f:'saturate(1.45) contrast(1.12) brightness(1.03) sepia(.14) hue-rotate(-6deg)'},
+  cool:{f:'saturate(1.45) contrast(1.12) brightness(1.03) hue-rotate(8deg)'}
+};
+
+async function start(){
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:4032},height:{ideal:3024}},audio:false});
+    v.srcObject=stream;
+    msg.style.display='none';applyZoom();
+  }catch(e){
+    msg.style.display='flex';
+    msg.innerHTML='ক্যামেরা চালু হয়নি ('+(e.name||'error')+')<br><br><button class="pill" onclick="start()">আবার চেষ্টা করুন</button>';
+  }
+}
+function applyZoom(){v.style.filter=STYLES[style].f;v.style.transform=(facing==='user'?'scaleX(-1) ':'')+'scale('+zoom+')'}
+document.querySelectorAll('.zoom button').forEach(b=>b.onclick=()=>{
+  zoom=+b.dataset.z;document.querySelectorAll('.zoom button').forEach(x=>x.classList.toggle('on',x===b));applyZoom();
+});
+$('flip').onclick=()=>{facing=facing==='user'?'environment':'user';start()};
+$('flashBtn').onclick=e=>{flashOn=!flashOn;e.target.textContent=flashOn?'ফ্ল্যাশ চালু':'ফ্ল্যাশ বন্ধ';e.target.classList.toggle('on',flashOn)};
+$('timerBtn').onclick=e=>{timer=timer===0?3:timer===3?10:0;e.target.textContent=timer?`টাইমার ${timer}সে`:'টাইমার বন্ধ';e.target.classList.toggle('on',!!timer)};
+
+async function snap(){
+  let src,w,h;
+  try{
+    const tr=stream.getVideoTracks()[0];
+    const blob=await new ImageCapture(tr).takePhoto();
+    src=await createImageBitmap(blob);w=src.width;h=src.height;
+  }catch(e){
+    if(!v.videoWidth)return;
+    src=v;w=v.videoWidth;h=v.videoHeight;
+  }
+  const c=$('c');c.width=w;c.height=h;
+  const x=c.getContext('2d');
+  x.filter=STYLES[style].f;
+  x.save();
+  if(facing==='user'){x.translate(w,0);x.scale(-1,1)}
+  const sw=w/zoom,sh=h/zoom;
+  x.drawImage(src,(w-sw)/2,(h-sh)/2,sw,sh,0,0,w,h);
+  x.restore();
+  const url=c.toDataURL('image/jpeg',.97);
+  photos.unshift(url);
+  $('thumb').style.backgroundImage=`url(${url})`;
+  const f=$('flash');f.style.transition='none';f.style.opacity=flashOn?1:.6;
+  requestAnimationFrame(()=>{f.style.transition='opacity .35s';f.style.opacity=0});
+}
+$('shutter').onclick=async()=>{
+  if(timer){
+    const n=$('count');n.style.display='flex';
+    for(let i=timer;i>0;i--){n.textContent=i;await new Promise(r=>setTimeout(r,1000))}
+    n.style.display='none';
+  }
+  snap();
+};
+
+function renderGrid(){
+  $('gcount').textContent=photos.length+' টি ছবি';
+  $('grid').innerHTML=photos.length?'':'<div class="empty">এখনো কোনো ছবি নেই</div>';
+  photos.forEach(u=>{const i=document.createElement('img');i.src=u;i.onclick=()=>{$('bigImg').src=u;$('dl').href=u;$('big').style.display='flex'};$('grid').appendChild(i)});
+}
+$('thumb').onclick=()=>{renderGrid();$('gallery').classList.add('open')};
+$('closeG').onclick=()=>$('gallery').classList.remove('open');
+$('closeBig').onclick=()=>$('big').style.display='none';
+document.querySelectorAll('#styles button').forEach(b=>b.onclick=()=>{
+  style=b.dataset.s;document.querySelectorAll('#styles button').forEach(x=>x.classList.toggle('on',x===b));applyZoom();
+});
+start();
+</script>
+</body>
+</html>
